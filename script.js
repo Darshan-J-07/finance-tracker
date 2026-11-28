@@ -1,7 +1,11 @@
+import { deleteTransaction, formatAmount, parseAmount, readStoredData, saveTransaction, summarize } from './ledger.mjs';
+
 
 let transactions = [];
 let budgets = { housing: 0, food: 0, transport: 0, entertainment: 0, other: 0 };
-let savingsGoal = 0; 
+let savingsGoal = 0;
+let editingId = null;
+let storageWritable = true;
 let chartInstance = null; 
 let overviewChartInstance = null; 
 let trendChartInstance = null; 
@@ -35,33 +39,43 @@ for (let i = 0; i < navLinks.length; i++) {
 }
 
 const form = document.getElementById('transaction-form');
-form.addEventListener('submit', function(e) {
-    e.preventDefault();
+const status = document.getElementById('transaction-status');
+const submitButton = form.querySelector('[type="submit"]');
+const cancelEdit = document.getElementById('cancel-edit');
+const storageStatus = document.getElementById('storage-status');
+const storageKey = 'financeAppData';
 
-    let type = 'expense';
-    const typeRadios = document.getElementsByName('type');
-    for (let i = 0; i < typeRadios.length; i++) {
-        if (typeRadios[i].checked) { type = typeRadios[i].value; break; }
-    }
-
-    const amountInput = parseFloat(document.getElementById('amount').value);
-    const categoryInput = document.getElementById('category').value;
-    const descriptionInput = document.getElementById('description').value || 'Income';
-
-    if (amountInput <= 0) { alert("Enter positive amount."); return; }
-
-    transactions.push({
-        id: Math.random().toString(36).substr(2, 9),
-        type: type,
-        amount: amountInput,
-        category: categoryInput,
-        description: descriptionInput,
-        date: new Date().toLocaleDateString('en-IN')
-    });
-
-    updateUI();
+function exitEdit() {
+    editingId = null;
+    submitButton.textContent = 'Add Transaction';
+    cancelEdit.hidden = true;
     form.reset();
-    resetCategoryOptions(); 
+    resetCategoryOptions();
+}
+
+cancelEdit.addEventListener('click', () => {
+    exitEdit();
+    status.textContent = 'Edit canceled.';
+});
+
+form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const type = form.querySelector('[name="type"]:checked').value;
+    try {
+        transactions = saveTransaction(transactions, editingId || crypto.randomUUID(), {
+            type,
+            category: document.getElementById('category').value,
+            amount: document.getElementById('amount').value,
+            description: document.getElementById('description').value
+        }, new Date().toLocaleDateString('en-IN'));
+    } catch (error) {
+        status.textContent = error.message;
+        return;
+    }
+    status.textContent = editingId ? 'Transaction updated.' : 'Transaction added.';
+    exitEdit();
+    saveData();
+    updateUI();
 });
 
 const typeRadios = document.getElementsByName('type');
@@ -87,19 +101,9 @@ function resetCategoryOptions(selectedType = 'expense') {
 
     for (let i = 1; i < options.length; i++) {
         const val = options[i].value;
-        if (selectedType === 'income') {
-            if (val === 'salary' || val === 'other') {
-                options[i].style.display = 'block';
-            } else {
-                options[i].style.display = 'none';
-            }
-        } else {
-            if (val === 'salary') {
-                options[i].style.display = 'none';
-            } else {
-                options[i].style.display = 'block';
-            }
-        }
+        const available = selectedType === 'income' ? val === 'salary' || val === 'other' : val !== 'salary';
+        options[i].hidden = !available;
+        options[i].disabled = !available;
     }
     categorySelect.selectedIndex = 0;
 }
@@ -108,16 +112,30 @@ resetCategoryOptions('expense');
 const transactionLists = [document.getElementById('transaction-list'), document.getElementById('recent-transaction-list')];
 for (let i = 0; i < transactionLists.length; i++) {
     transactionLists[i].addEventListener('click', function(e) {
-        const delBtn = e.target.closest('.delete-btn');
-        if (delBtn) {
-            const id = delBtn.getAttribute('data-id');
-            const newArr = [];
-            for (let j = 0; j < transactions.length; j++) {
-                if (transactions[j].id !== id) newArr.push(transactions[j]);
-            }
-            transactions = newArr;
+        const button = e.target.closest('button[data-id]');
+        if (!button) return;
+        const { id, action } = button.dataset;
+        if (action === 'delete') {
+            transactions = deleteTransaction(transactions, id);
+            if (editingId === id) exitEdit();
+            saveData();
             updateUI();
+            this.querySelector('button[data-id]')?.focus();
+            return;
         }
+        const entry = transactions.find((transaction) => transaction.id === id);
+        if (!entry) return;
+        editingId = id;
+        document.querySelector('[data-tab="transactions"]').click();
+        form.querySelector('[name="type"][value="' + entry.type + '"]').checked = true;
+        resetCategoryOptions(entry.type);
+        document.getElementById('amount').value = formatAmount(entry.amountCents);
+        document.getElementById('category').value = entry.category;
+        document.getElementById('description').value = entry.description;
+        submitButton.textContent = 'Save Changes';
+        cancelEdit.hidden = false;
+        status.textContent = 'Editing transaction.';
+        document.getElementById('amount').focus();
     });
 }
 
@@ -128,14 +146,8 @@ function updateUI() {
     listEl.innerHTML = '';
     recentListEl.innerHTML = '';
 
-    let tInc = 0;
-    let tExp = 0;
-    
-    let categoryGraphData = { housing: 0, food: 0, transport: 0, entertainment: 0, other: 0 };
-
-    let runningBalance = 0;
-    let trendLabels = [];
-    let trendData = [];
+    const { income, expense, balance, categories: spent, trend } = summarize(transactions);
+    const chartAmount = (cents) => Number(cents) / 100;
 
     const today = new Date();
     document.getElementById('reports-date').textContent = today.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
@@ -147,15 +159,6 @@ function updateUI() {
         for (let i = transactions.length - 1; i >= 0; i--) {
             let t = transactions[i];
 
-            if (t.type === 'income') {
-                tInc += t.amount;
-            } else {
-                tExp += t.amount;
-                if (categoryGraphData[t.category] !== undefined) {
-                    categoryGraphData[t.category] += t.amount;
-                }
-            }
-
             const li = buildTransactionItem(t);
             listEl.appendChild(li);
 
@@ -165,30 +168,15 @@ function updateUI() {
         }
     }
 
-    for (let i = 0; i < transactions.length; i++) {
-        let t = transactions[i];
-        if (t.type === 'income') {
-            runningBalance += t.amount;
-        } else {
-            runningBalance -= t.amount;
-        }
-        trendLabels.push(t.date);
-        
-        let plottedBalance = runningBalance < 0 ? 0 : runningBalance;
-        trendData.push(plottedBalance);
-    }
+    document.getElementById('total-balance').textContent = '₹' + formatAmount(balance);
+    document.getElementById('total-income').textContent = '+₹' + formatAmount(income);
+    document.getElementById('total-expense').textContent = '-₹' + formatAmount(expense);
 
-    let currentBalance = tInc - tExp;
-    document.getElementById('total-balance').textContent = '₹' + currentBalance.toFixed(2);
-    document.getElementById('total-income').textContent = '+₹' + tInc.toFixed(2);
-    document.getElementById('total-expense').textContent = '-₹' + tExp.toFixed(2);
-
-    renderChart(categoryGraphData);
-    renderOverviewChart(tInc, tExp);
-    renderTrendChart(trendLabels, trendData);
-    renderBudget(categoryGraphData);
-    updateSavingsUI(currentBalance);
-    saveData(); 
+    renderChart(Object.fromEntries(Object.entries(spent).map(([category, amount]) => [category, chartAmount(amount)])));
+    renderOverviewChart(chartAmount(income), chartAmount(expense));
+    renderTrendChart(transactions.map((entry) => entry.date), trend.map(chartAmount));
+    renderBudget(spent);
+    updateSavingsUI(balance);
 }
 
 function buildTransactionItem(t) {
@@ -201,21 +189,25 @@ function buildTransactionItem(t) {
                 <span class="material-symbols-rounded">${cat.icon}</span>
             </div>
             <div class="t-details">
-                <h4>${t.description}</h4>
-                <p>${cat.name} • ${t.date}</p>
+                <h4></h4>
+                <p>${cat.name}</p>
             </div>
         </div>
         <div class="t-action">
-            <span class="t-amount">${t.type==='income'?'+':'-'}₹${t.amount.toFixed(2)}</span>
-            <button class="delete-btn" data-id="${t.id}"><span class="material-symbols-rounded">delete</span></button>
+            <span class="t-amount">${t.type==='income'?'+':'-'}₹${formatAmount(t.amountCents)}</span>
+            <button type="button" class="delete-btn edit-btn" data-action="edit" aria-label="Edit transaction"><span class="material-symbols-rounded" aria-hidden="true">edit</span></button>
+            <button type="button" class="delete-btn" data-action="delete" aria-label="Delete transaction"><span class="material-symbols-rounded" aria-hidden="true">delete</span></button>
         </div>
     `;
+    li.querySelector('h4').textContent = t.description;
+    li.querySelector('.t-details p').append(' • ', t.date);
+    for (const button of li.querySelectorAll('[data-action]')) button.dataset.id = t.id;
     return li;
 }
 
 function renderChart(graphData) {
     const ctx = document.getElementById('expenseChart');
-    if (!ctx) return;
+    if (!ctx || typeof Chart === 'undefined') return;
     
     const labels = [];
     const datavals = [];
@@ -248,7 +240,7 @@ function renderChart(graphData) {
 
 function renderOverviewChart(income, expense) {
     const ctx = document.getElementById('overviewChart');
-    if (!ctx) return;
+    if (!ctx || typeof Chart === 'undefined') return;
 
     if (overviewChartInstance !== null) { overviewChartInstance.destroy(); }
 
@@ -265,7 +257,7 @@ function renderOverviewChart(income, expense) {
             responsive: true,
             maintainAspectRatio: false,
             scales: {
-                y: { min: 0, grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#94a3b8' } },
+                y: { beginAtZero: true, grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#94a3b8' } },
                 x: { grid: { display: false }, ticks: { display: false } }
             },
             plugins: { legend: { position: 'top', labels: { color: '#94a3b8', font: { family: 'Outfit' } } } }
@@ -275,7 +267,7 @@ function renderOverviewChart(income, expense) {
 
 function renderTrendChart(labels, data) {
     const ctx = document.getElementById('trendChart');
-    if (!ctx) return;
+    if (!ctx || typeof Chart === 'undefined') return;
 
     if (trendChartInstance !== null) { trendChartInstance.destroy(); }
 
@@ -305,7 +297,7 @@ function renderTrendChart(labels, data) {
             responsive: true,
             maintainAspectRatio: false,
             scales: {
-                y: { min: 0, grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#94a3b8' } },
+                y: { beginAtZero: true, grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#94a3b8' } },
                 x: { grid: { display: false }, ticks: { color: '#94a3b8' } }
             },
             plugins: { legend: { display: false } }
@@ -320,8 +312,8 @@ function renderBudget(spentData) {
 
     for (let cat in budgets) {
         let limit = budgets[cat];
-        let spent = spentData[cat] || 0;
-        let percentage = limit > 0 ? (spent / limit) * 100 : 0;
+        let spent = spentData[cat] || 0n;
+        let percentage = limit > 0 ? (Number(spent) / limit) * 100 : 0;
         if (percentage > 100) percentage = 100;
         
         let c = categories[cat];
@@ -337,11 +329,11 @@ function renderBudget(spentData) {
                     </div>
                     <div>
                         <h4 style="font-size:0.95rem; font-weight:500;">${c.name}</h4>
-                        <p style="font-size:0.8rem; color:#94a3b8;">₹${spent.toFixed(2)} spent</p>
+                        <p style="font-size:0.8rem; color:#94a3b8;">₹${formatAmount(spent)} spent</p>
                     </div>
                 </div>
                 <div>
-                   <input type="number" class="budget-limit-input" data-cat="${cat}" value="${limit > 0 ? limit : ''}" placeholder="Set Limit ₹">
+                   <input type="number" class="budget-limit-input" min="0" step="0.01" aria-label="${c.name} budget limit" data-cat="${cat}" value="${limit > 0 ? formatAmount(limit) : ''}" placeholder="Set Limit ₹">
                 </div>
             </div>
             <div class="budget-progress">
@@ -355,30 +347,38 @@ function renderBudget(spentData) {
 document.getElementById('budget-list').addEventListener('change', function(e) {
     if (e.target.classList.contains('budget-limit-input')) {
         let cat = e.target.getAttribute('data-cat');
-        let val = parseFloat(e.target.value);
-        if (val > 0) {
-            budgets[cat] = val;
-        } else {
-            budgets[cat] = 0;
+        const amount = e.target.value === '' ? 0 : parseAmount(e.target.value);
+        if (amount === null || e.target.validity.badInput) {
+            e.target.value = budgets[cat] ? formatAmount(budgets[cat]) : '';
+            storageStatus.textContent = 'Enter a nonnegative budget with up to two decimal places.';
+            return;
         }
+        budgets[cat] = amount;
+        saveData();
         updateUI(); 
     }
 });
 
-document.getElementById('savings-goal-input').addEventListener('input', function(e) {
-    let val = parseFloat(e.target.value);
-    savingsGoal = isNaN(val) || val < 0 ? 0 : val;
+document.getElementById('savings-goal-input').addEventListener('change', function(e) {
+    const amount = e.target.value === '' ? 0 : parseAmount(e.target.value);
+    if (amount === null || e.target.validity.badInput) {
+        e.target.value = savingsGoal ? formatAmount(savingsGoal) : '';
+        storageStatus.textContent = 'Enter a nonnegative savings goal with up to two decimal places.';
+        return;
+    }
+    savingsGoal = amount;
+    saveData();
     updateUI(); 
 });
 
 function updateSavingsUI(currentBalance) {
-    let saved = currentBalance > 0 ? currentBalance : 0;
-    let percentage = savingsGoal > 0 ? (saved / savingsGoal) * 100 : 0;
+    let saved = currentBalance > 0n ? currentBalance : 0n;
+    let percentage = savingsGoal > 0 ? (Number(saved) / savingsGoal) * 100 : 0;
     
     let visualPercentage = percentage > 100 ? 100 : percentage;
 
-    document.getElementById('savings-current').textContent = '₹' + saved.toFixed(2) + ' Saved';
-    document.getElementById('savings-target').textContent = 'Target: ₹' + savingsGoal.toFixed(2);
+    document.getElementById('savings-current').textContent = '₹' + formatAmount(saved) + ' Saved';
+    document.getElementById('savings-target').textContent = 'Target: ₹' + formatAmount(savingsGoal);
     document.getElementById('savings-percentage').textContent = percentage.toFixed(1) + '% Achieved';
     document.getElementById('savings-fill').style.width = visualPercentage + '%';
     
@@ -390,24 +390,22 @@ function updateSavingsUI(currentBalance) {
 }
 
 function saveData() {
-    const appData = {
-        transactions: transactions,
-        budgets: budgets,
-        savingsGoal: savingsGoal
-    };
-    localStorage.setItem('financeAppData', JSON.stringify(appData));
+    if (!storageWritable) return;
+    try {
+        localStorage.setItem(storageKey, JSON.stringify({ version: 2, transactions, budgets, savingsGoal }));
+        storageStatus.textContent = '';
+    } catch {
+        storageStatus.textContent = 'Browser storage is unavailable. Changes may be lost on reload.';
+    }
 }
 
 function loadData() {
-    const savedData = localStorage.getItem('financeAppData');
-    if (savedData) {
-        const parsed = JSON.parse(savedData);
-        transactions = parsed.transactions || [];
-        budgets = parsed.budgets || { housing: 0, food: 0, transport: 0, entertainment: 0, other: 0 };
-        savingsGoal = parsed.savingsGoal || 0;
-        
-        const goalInput = document.getElementById('savings-goal-input');
-        if (goalInput) goalInput.value = savingsGoal > 0 ? savingsGoal : '';
+    try {
+        ({ transactions, budgets, savingsGoal } = readStoredData(localStorage.getItem(storageKey)));
+        document.getElementById('savings-goal-input').value = savingsGoal > 0 ? formatAmount(savingsGoal) : '';
+    } catch {
+        storageWritable = false;
+        storageStatus.textContent = 'Saved data could not be read. It has been preserved. Changes in this session are temporary.';
     }
 }
 

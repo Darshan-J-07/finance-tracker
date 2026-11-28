@@ -118,7 +118,7 @@ body::before {
 
 .nav-item.active {
     background: var(--primary-color);
-    color: #fff;
+    color: #082f49;
     box-shadow: 0 5px 15px rgba(14, 165, 233, 0.3);
 }
 
@@ -321,7 +321,10 @@ select:focus {
 }
 
 .type-toggle input {
-    display: none;
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
 }
 
 .type-toggle label {
@@ -575,3 +578,20 @@ select:focus {
     font-size: 0.9rem;
     color: var(--text-primary);
 }
+#transaction-status:empty, #storage-status:empty { display: none; }
+#transaction-status, #storage-status { color: #fbbf24; }
+#cancel-edit { padding: .5rem; color: inherit; }
+.edit-btn:hover { color: #38bdf8; }
+.t-details { min-width: 0; overflow-wrap: anywhere; }
+.t-action { flex-wrap: wrap; }
+:focus-visible { outline: 2px solid #38bdf8; outline-offset: 3px; }
+@media (max-width: 760px) {
+    .container { padding-inline: 1rem; }
+    .top-nav { flex-wrap: wrap; justify-content: center; gap: .25rem; }
+    .nav-item { padding: .5rem .7rem; }
+    .summary-cards, .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+    .card { min-width: 0; padding-inline: 1rem; }
+    .transaction-item { gap: .5rem; }
+}
+
+.type-toggle input:focus-visible + label { outline: 2px solid #38bdf8; outline-offset: 3px; }

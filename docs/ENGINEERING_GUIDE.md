@@ -33,5 +33,3 @@ Start at the submit listener. Follow `saveTransaction`, `summarize`, and `buildT
 - [ ] Explain paise parsing with 0.10 and 0.20.
 - [ ] Demonstrate an edit, reload, deletion and category calculation.
 - [ ] Explain browser storage privacy, schema migration and chart precision.
-
-Guide prepared with Codex assistance. Be explicit about which contributions you originally implemented and which you reviewed or developed with assistance.

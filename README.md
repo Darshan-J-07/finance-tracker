@@ -34,4 +34,4 @@ Read the [engineering guide](docs/ENGINEERING_GUIDE.md) for code walkthroughs an
 
 ## Attribution
 
-Original assignment and app by Darshan. Codex assisted with the ledger, browser and storage hardening, tests and documentation.
+Original assignment and app by Darshan.
